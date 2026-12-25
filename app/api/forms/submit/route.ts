@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { deliverLead, escapeHtml, pickFields } from "@/lib/leads";
+import { isHuman, tooManyRequests } from "@/lib/guard";
 
 // Room for a slow email and a slow Google Sheet.
 export const maxDuration = 30;
@@ -13,6 +14,10 @@ const FIELDS = [
 ];
 
 export async function POST(request: NextRequest) {
+  if (tooManyRequests(request)) {
+    return NextResponse.json({ error: "Too many requests. Please try again in a few minutes." }, { status: 429 });
+  }
+
   try {
     const body = await request.json();
     const { type, name, email, organization, address, message } = body;
@@ -24,17 +29,11 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Invalid email address' }, { status: 400 });
     }
 
-    const recaptchaToken = body.recaptchaToken;
-    if (!recaptchaToken) {
-      return NextResponse.json({ error: "reCAPTCHA manquant" }, { status: 400 });
-    }
-    const verifyRes = await fetch(
-      `https://www.google.com/recaptcha/api/siteverify?secret=${process.env.RECAPTCHA_SECRET_KEY}&response=${recaptchaToken}`,
-      { method: "POST" }
-    );
-    const verifyData = await verifyRes.json();
-    if (!verifyData.success || verifyData.score < 0.5) {
-      return NextResponse.json({ error: "reCAPTCHA invalide" }, { status: 400 });
+    if (!(await isHuman(body.recaptchaToken))) {
+      return NextResponse.json(
+        { error: "We could not confirm you are not a robot. Please reload the page and try again." },
+        { status: 400 },
+      );
     }
 
     const safeName    = escapeHtml(name.trim());
@@ -105,13 +104,13 @@ export async function POST(request: NextRequest) {
     });
 
     if (!delivered) {
-      return NextResponse.json({ error: 'Failed to send notification' }, { status: 500 });
+      return NextResponse.json({ error: "We could not send your request. Please try again." }, { status: 500 });
     }
 
     return NextResponse.json({ ok: true });
 
   } catch (error) {
     console.error('Form submission error:', error);
-    return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
+    return NextResponse.json({ error: "Something went wrong. Please try again." }, { status: 500 });
   }
 }
